@@ -5,10 +5,12 @@ A Git-backed, hierarchical memory system for **OpenClaw** agents. Inspired by hu
 ## Quick Start
 
 1. `git clone https://github.com/crizchien/openclaw-memory-skill.git ~/.openclaw/skills/memory`
-2. Create an empty GitHub repo for your memory data
+2. Create an **empty** GitHub repo for your memory data (no README, no .gitignore)
 3. Add the [AGENTS.md snippet](#agentsmd-snippet) to your workspace
 4. Tell your agent: `/memory init`
-5. Start chatting — the agent will auto-journal your conversations
+5. Set up [P0 symlinks](#5-set-up-p0-symlinks) for core identity files
+6. Set up [automation](#automation) (daily merge cron, heartbeat, consolidation cron)
+7. Start chatting — the agent will auto-journal your conversations
 
 ## Design Philosophy
 
@@ -104,35 +106,51 @@ For full architecture details, see [references/architecture.md](references/archi
 
 ### Steps
 
-1. **Install the skill**:
-   ```bash
-   git clone https://github.com/crizchien/openclaw-memory-skill.git ~/.openclaw/skills/memory
-   ```
+#### 1. Install the skill
 
-2. **Create a remote repo** for your memory data (GitHub / GitLab / Gitea):
-   - Create a new **empty** repository (no README, no .gitignore)
-   - This will store your memory data, not the skill itself
+```bash
+git clone https://github.com/crizchien/openclaw-memory-skill.git ~/.openclaw/skills/memory
+```
 
-3. **Add the AGENTS.md snippet** (see [below](#agentsmd-snippet)) — required for always-on behaviors
+#### 2. Create a remote repo for your memory data
 
-4. **Initialize your memory repo** — tell your agent `/memory init`, it will:
-   - Create the directory structure at `~/.openclaw/memory`
-   - Ask for your remote URL
-   - Set up Git + initial commit
+Create a new **empty** repository on GitHub / GitLab / Gitea (no README, no .gitignore). This stores your memory data, not the skill itself.
 
-5. **Set up P0 symlinks** — after init, move core files into `p0/` and symlink back. **P0 is the source of truth** — workspace files point to P0 via symlink:
-   ```bash
-   # Move workspace files into p0 (p0 becomes source of truth)
-   mv ~/.openclaw/workspace/MEMORY.md ~/.openclaw/memory/p0/MEMORY.md
-   mv ~/.openclaw/workspace/SOUL.md   ~/.openclaw/memory/p0/SOUL.md
+#### 3. Add the AGENTS.md snippet
 
-   # Symlink back so OpenClaw still finds them in workspace
-   ln -s ~/.openclaw/memory/p0/MEMORY.md ~/.openclaw/workspace/MEMORY.md
-   ln -s ~/.openclaw/memory/p0/SOUL.md   ~/.openclaw/workspace/SOUL.md
-   ```
-   Or use the command: `/memory link MEMORY.md ~/.openclaw/workspace/MEMORY.md`
+Copy the [AGENTS.md snippet](#agentsmd-snippet) into your workspace's `AGENTS.md`. This is **required** — without it, the agent won't know how to use the memory system during conversations.
 
-> Throughout this document:
+#### 4. Initialize your memory repo
+
+Tell your agent `/memory init`. It will:
+- Create the directory structure at `~/.openclaw/memory`
+- Ask for your remote URL (the empty repo from step 2)
+- Set up Git + initial commit
+
+#### 5. Set up P0 symlinks
+
+After init, move core identity files into `p0/` and symlink back. **P0 is the source of truth** — workspace files point to P0 via symlink:
+
+```bash
+# Move workspace files into p0 (p0 becomes source of truth)
+mv ~/.openclaw/workspace/MEMORY.md ~/.openclaw/memory/p0/MEMORY.md
+mv ~/.openclaw/workspace/SOUL.md   ~/.openclaw/memory/p0/SOUL.md
+
+# Symlink back so OpenClaw still finds them in workspace
+ln -s ~/.openclaw/memory/p0/MEMORY.md ~/.openclaw/workspace/MEMORY.md
+ln -s ~/.openclaw/memory/p0/SOUL.md   ~/.openclaw/workspace/SOUL.md
+```
+
+Or use the command: `/memory link MEMORY.md ~/.openclaw/workspace/MEMORY.md`
+
+#### 6. Set up automation
+
+See the [Automation](#automation) section for:
+- Daily merge cron (merges session files into daily summaries)
+- Heartbeat integration (catches missed journal entries)
+- Consolidation cron (promotes journal → P1/P2)
+
+> **Path placeholders used throughout this document:**
 > - `<skill-dir>` = where you cloned this skill (default: `~/.openclaw/skills/memory`)
 > - `<memory-repo>` = your memory data repo (default: `~/.openclaw/memory`)
 
@@ -178,6 +196,8 @@ When a conversation produces important decisions, conclusions, or new practices,
 - **One session file per calendar day** by default: `<DD>-s1.md`
 - Only create a new session (`<DD>-s2.md`) on clear breaks: agent restart, gateway restart, or >4 hours inactivity
 - If today's session file exists, **append**; otherwise create it
+
+⚠️ **Journal format is strict** — the `merge_daily.sh` script uses `awk` to extract content by matching `^## Description$` and `^## Conversations$` exactly. Using alternative headers (e.g., "Summary", "Overview", "Key Points") will cause the merge to produce empty files.
 
 Session file format:
 
@@ -243,15 +263,35 @@ See [SKILL.md](SKILL.md) for detailed command documentation.
 
 ## Automation
 
-### Daily Merge (Cron Job)
+The memory system relies on three layers of automation working together:
 
-Each conversation session writes to its own file (`<DD>-s<N>.md`). At end of day, these need to be merged into a single daily file (`<DD>.md`) which is the canonical source for consolidation.
+```
+Every ~30 min (Heartbeat)
+  ├─ 1. Journal gap detection — catch missed entries
+  ├─ 2. Memory repo sync — commit + push changes
+  └─ 3. PR review — check for feedback on open PRs
+
+End of day (System cron)
+  └─ merge_daily.sh — combine session files into daily summary
+
+Periodic (OpenClaw cron, e.g. twice/week)
+  └─ memory-consolidate — gap backfill (7 days) → promote journal → P1/P2
+
+Weekly (OpenClaw cron)
+  └─ memory-sleep — full consolidation + weight decay
+```
+
+### Daily Merge (System Cron)
+
+Each conversation session writes to its own file (`<DD>-s<N>.md`). At end of day, these are merged into a single daily file (`<DD>.md`) — the canonical source for consolidation.
+
+> ⚠️ The merge script depends on strict journal format. It uses `awk` to match `^## Description$` exactly. If session files use alternative headers (e.g., "Summary", "Overview"), the merge will produce empty files. See the [AGENTS.md snippet](#agentsmd-snippet) for the required format.
 
 ```bash
 # Make the script executable
 chmod +x <skill-dir>/scripts/merge_daily.sh
 
-# Add to crontab (runs at 23:55 daily)
+# Add to crontab (runs at 23:55 daily, adjust timezone as needed)
 crontab -e
 ```
 
@@ -263,57 +303,61 @@ Manual usage:
 
 ```bash
 # Merge today's sessions
-./scripts/merge_daily.sh <memory-repo>
+<skill-dir>/scripts/merge_daily.sh <memory-repo>
 
 # Merge a specific date
-./scripts/merge_daily.sh <memory-repo> 2025-02-26
-```
-
-### Journal Gap Detection
-
-OpenClaw stores complete session transcripts in `.jsonl` files. If the AI forgets to write a journal entry (e.g., due to compaction or oversight), those sessions still exist and can be used to reconstruct the missing journal.
-
-```bash
-# Find dates missing journal entries (last 2 days)
-python3 <skill-dir>/scripts/session-to-journal.py --find-gaps --recent 2
-
-# Extract conversations for a specific date (raw format for AI summarization)
-python3 <skill-dir>/scripts/session-to-journal.py --date 2025-03-03 --raw
-
-# Extract as LLM summarization prompt
-python3 <skill-dir>/scripts/session-to-journal.py --date 2025-03-03 --prompt
+<skill-dir>/scripts/merge_daily.sh <memory-repo> 2025-02-26
 ```
 
 ### Heartbeat Integration (HEARTBEAT.md)
 
-Add to your `HEARTBEAT.md` to check for gaps on every heartbeat cycle:
+> **Why heartbeat?** AI agents frequently forget to write journal entries during conversations, especially when focused on complex multi-step tasks. The heartbeat serves as a safety net — periodically scanning for gaps between session activity and journal records, then reconstructing missing entries from the raw session transcripts that OpenClaw automatically stores.
+
+Add the following to your `HEARTBEAT.md`. The order matters — gap detection creates files, repo sync commits and pushes them:
 
 ```markdown
-## Journal Gap Detection
+## Journal Gap Detection (run first)
 - Run: `python3 <skill-dir>/scripts/session-to-journal.py --find-gaps --recent 2`
 - If gaps found (dates with sessions but no journal):
   - Use `--date YYYY-MM-DD --raw` to extract that day's conversations
-  - Summarize and write to `<memory-repo>/journal/YYYY/MM/DD-s1.md`
+  - Summarize and write to `<memory-repo>/journal/YYYY/MM/<DD>-s1.md`
+  - ⚠️ Use strict format: `## Description` + `## Conversations` headers
   - Mark as `> Reconstructed from OpenClaw session records`
 - Skip today (session still in progress)
 - No gaps → skip silently
+
+## Memory Repo Sync (run after gap detection)
+- Check `<memory-repo>/` for uncommitted changes (`git status --porcelain`)
+- If changes: `git add -A` → commit (descriptive message) → `git push origin main`
+- No changes → skip silently
 ```
 
-### Consolidation Cron
+### Consolidation Cron (OpenClaw Cron)
 
-Run gap detection (last 7 days) before consolidation to ensure no journal entries are missing:
+Set up two OpenClaw cron jobs for periodic consolidation:
+
+**memory-consolidate** (e.g., twice per week):
 
 ```
-1. Run journal gap backfill first:
-   python3 <skill-dir>/scripts/session-to-journal.py --find-gaps --recent 7
-   For each gap, use --date YYYY-MM-DD --raw to extract conversations
-   and summarize them into journal entries
-   (mark as "Reconstructed from OpenClaw session records").
+Schedule: 0 18 * * 2,6 UTC (Tuesday + Saturday)
+Target: isolated
+Message:
+  1. Run journal gap backfill:
+     python3 <skill-dir>/scripts/session-to-journal.py --find-gaps --recent 7
+     For each gap, extract with --date YYYY-MM-DD --raw and summarize
+     into journal entries (use strict format, mark as reconstructed).
+  2. Run /memory consolidate to promote recent journal → P1/P2.
+  3. Commit and push.
+```
 
-2. After backfill, run /memory consolidate to promote
-   recent unconsolidated journal entries to P1/P2.
+**memory-sleep** (e.g., weekly):
 
-3. Commit and push when done.
+```
+Schedule: 0 19 * * 6 UTC (Saturday, after consolidate)
+Target: isolated
+Message:
+  Run /memory sleep — full consolidation: promote, merge, connect,
+  prune, weight decay. Commit and push.
 ```
 
 ---
