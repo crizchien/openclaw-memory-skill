@@ -2,6 +2,14 @@
 
 A Git-backed, hierarchical memory system for **OpenClaw** agents. Inspired by human hippocampal memory consolidation — daily experiences are recorded as journal entries, then periodically promoted to long-term memory (P1/P2) through a consolidation process.
 
+## Quick Start
+
+1. `git clone https://github.com/crizchien/openclaw-memory-skill.git ~/.openclaw/skills/memory`
+2. Create an empty GitHub repo for your memory data
+3. Add the [AGENTS.md snippet](#agentsmd-snippet) to your workspace
+4. Tell your agent: `/memory init`
+5. Start chatting — the agent will auto-journal your conversations
+
 ## Design Philosophy
 
 The memory system mirrors hippocampal memory consolidation in neuroscience. Short-term experiences (journal entries) are recorded during daily work, then consolidated into durable long-term stores (P1/P2) through periodic review — similar to how the brain replays and strengthens memories during sleep. A weight system simulates natural reinforcement and forgetting: frequently accessed memories grow stronger while neglected ones gradually fade, keeping the knowledge base relevant and prunable.
@@ -13,7 +21,7 @@ The memory system mirrors hippocampal memory consolidation in neuroscience. Shor
 ### Directory Structure
 
 ```
-~/.openclaw/memory/
+<memory-repo>/                          (default: ~/.openclaw/memory)
 ├── index.md                # Memory map with weights (always loaded)
 ├── .memory.yml             # Repo configuration
 ├── .gitignore
@@ -72,18 +80,6 @@ Session conversations
           session-to-journal.py → reconstruct journal
 ```
 
-### Daily Memory Loading (Session Startup)
-
-```
-Read today + yesterday memory
-    │
-    ├─ Journal exists? → Read journal (summarized, efficient)
-    │
-    └─ No journal? → session-to-journal.py extracts from .jsonl
-                      → Write reconstructed journal
-                      → Read it
-```
-
 ### Weight System
 
 Simulates human memory reinforcement and natural forgetting:
@@ -94,40 +90,51 @@ Simulates human memory reinforcement and natural forgetting:
 - **Monthly decay** (sleep only): all weights **-1 per elapsed month** since last decay (floor 0). Tracked via `<!-- last-decay: YYYY-MM -->` in `index.md`.
 - Higher weight = resist pruning; low weight = prune candidate
 
-### Retrieval Priority
-
-| Priority | What | Load Behavior |
-|----------|------|--------------|
-| 1 | P0 | Always loaded (via symlinks) |
-| 2 | `index.md` | Always loaded — the memory map with weights |
-| 3 | Daily memory (today + yesterday) | Always loaded — journal-first with session-fallback via `session-to-journal.py` |
-| 4 | P1 / P2 | On-demand via index — load when topic is relevant, log access to `.weight-log` |
-| 5 | Journal (past) | Lazy load: `summary.md` → daily description → full entry |
-
-### File Naming
-
-- Session files: `<DD>-s<N>.md` (e.g. `26-s1.md`)
-- Merged daily: `<DD>.md` (zero-padded, e.g. `06.md`)
-- Monthly summary: `summary.md`
-- P1: AI-determined, lowercase, hyphenated (e.g. `coding-preferences.md`)
-- P2: AI-determined topic dirs, lowercase, hyphenated (e.g. `terraform/`, `incident-response/`)
-
 For full architecture details, see [references/architecture.md](references/architecture.md).
 
 ---
 
 ## Installation
 
-```bash
-# Clone the skills repo
-git clone <your-skills-repo-url> /path/to/openclaw-skills
+### Prerequisites
 
-# Symlink the memory skill
-ln -s /path/to/openclaw-skills/memory ~/.openclaw/skills/memory
+- Git
+- Python 3 (for `session-to-journal.py`)
+- OpenClaw installed and running
 
-# Initialize the memory repo
-# (The agent will guide you through this via /memory init)
-```
+### Steps
+
+1. **Install the skill**:
+   ```bash
+   git clone https://github.com/crizchien/openclaw-memory-skill.git ~/.openclaw/skills/memory
+   ```
+
+2. **Create a remote repo** for your memory data (GitHub / GitLab / Gitea):
+   - Create a new **empty** repository (no README, no .gitignore)
+   - This will store your memory data, not the skill itself
+
+3. **Add the AGENTS.md snippet** (see [below](#agentsmd-snippet)) — required for always-on behaviors
+
+4. **Initialize your memory repo** — tell your agent `/memory init`, it will:
+   - Create the directory structure at `~/.openclaw/memory`
+   - Ask for your remote URL
+   - Set up Git + initial commit
+
+5. **Set up P0 symlinks** — after init, move core files into `p0/` and symlink back. **P0 is the source of truth** — workspace files point to P0 via symlink:
+   ```bash
+   # Move workspace files into p0 (p0 becomes source of truth)
+   mv ~/.openclaw/workspace/MEMORY.md ~/.openclaw/memory/p0/MEMORY.md
+   mv ~/.openclaw/workspace/SOUL.md   ~/.openclaw/memory/p0/SOUL.md
+
+   # Symlink back so OpenClaw still finds them in workspace
+   ln -s ~/.openclaw/memory/p0/MEMORY.md ~/.openclaw/workspace/MEMORY.md
+   ln -s ~/.openclaw/memory/p0/SOUL.md   ~/.openclaw/workspace/SOUL.md
+   ```
+   Or use the command: `/memory link MEMORY.md ~/.openclaw/workspace/MEMORY.md`
+
+> Throughout this document:
+> - `<skill-dir>` = where you cloned this skill (default: `~/.openclaw/skills/memory`)
+> - `<memory-repo>` = your memory data repo (default: `~/.openclaw/memory`)
 
 ---
 
@@ -147,7 +154,7 @@ At the start of every conversation:
 1. MEMORY.md is already loaded by the agent framework (OpenClaw injects it at session start). It contains quick-reference facts and pointers to detailed knowledge — **do not duplicate detailed content in MEMORY.md**.
 2. Read `<memory-repo>/index.md` — the memory map showing all P1 files, P2 topics, their weights, and journal consolidation status
 3. **Load recent daily memory** (today + yesterday) using journal-first, session-fallback strategy:
-   - If journal exists for that day (`journal/YYYY/MM/DD-s*.md` or `DD.md`) → read the journal (already summarized, more efficient)
+   - If journal exists for that day (e.g., `journal/2025/03/13-s1.md` or `journal/2025/03/13.md`) → read the journal (already summarized, more efficient)
    - If journal does NOT exist but OpenClaw session records exist → run `<skill-dir>/scripts/session-to-journal.py --date YYYY-MM-DD --raw` to extract conversations from session `.jsonl` files, then summarize into a journal entry and write it (mark as `> Reconstructed from OpenClaw session records`)
    - This ensures continuity even when journal entries were missed
 4. Use index to understand the full memory landscape; load specific P1/P2 files on-demand when the conversation topic matches an entry in the index
@@ -160,7 +167,7 @@ At the start of every conversation:
 
 When a conversation produces important decisions, conclusions, or new practices, write to journal immediately:
 
-1. Create or append to the session file (e.g., `journal/2026/02/27-s1.md`) using the format below
+1. Create or append to the session file (e.g., `journal/2025/03/13-s1.md`) using the format below
 2. Use the Verb-Object-Outcome format for Description lines: `- [ACTION] target — detail → outcome`
 3. Standard ACTIONs: IMPLEMENT, FIX, REFACTOR, DECIDE, DISCOVER, LEARN, CONFIGURE, INVESTIGATE, REVIEW, DISCUSS
 4. Minor exchanges (clarifications, small corrections) don't need entries — use judgment
@@ -202,9 +209,7 @@ Sleep/consolidate then only handles leftovers: journal entries that weren't imme
 
 When loading a P1/P2 file during conversation, append a line to `<memory-repo>/.weight-log` to record the access:
 
-```
-YYYY-MM-DD <file-or-topic>
-```
+    YYYY-MM-DD <file-or-topic>
 
 - `.weight-log` is git-ignored (transient tracking data)
 - During `/memory consolidate`: tally access counts from `.weight-log`, update weights in `index.md`, then clear the file
@@ -234,51 +239,52 @@ YYYY-MM-DD <file-or-topic>
 
 See [SKILL.md](SKILL.md) for detailed command documentation.
 
-### Consolidation: Sleep vs Consolidate
-
-| | `/memory sleep` | `/memory consolidate` |
-|---|---|---|
-| **Scope** | Full repo sweep | Time-scoped (days/month) |
-| **Operations** | Promote + Merge + Connect + Prune + Decay | Promote only |
-| **Weight decay** | Yes (-1 per elapsed month) | No |
-| **Use when** | Periodic deep cleanup (e.g. weekly) | Quick promotion of recent entries |
-
-See [references/consolidation.md](references/consolidation.md) for the detailed process.
-
 ---
 
-## Journal Gap Detection
+## Automation
+
+### Daily Merge (Cron Job)
+
+Each conversation session writes to its own file (`<DD>-s<N>.md`). At end of day, these need to be merged into a single daily file (`<DD>.md`) which is the canonical source for consolidation.
+
+```bash
+# Make the script executable
+chmod +x <skill-dir>/scripts/merge_daily.sh
+
+# Add to crontab (runs at 23:55 daily)
+crontab -e
+```
+
+```cron
+55 23 * * * <skill-dir>/scripts/merge_daily.sh <memory-repo>
+```
+
+Manual usage:
+
+```bash
+# Merge today's sessions
+./scripts/merge_daily.sh <memory-repo>
+
+# Merge a specific date
+./scripts/merge_daily.sh <memory-repo> 2025-02-26
+```
+
+### Journal Gap Detection
 
 OpenClaw stores complete session transcripts in `.jsonl` files. If the AI forgets to write a journal entry (e.g., due to compaction or oversight), those sessions still exist and can be used to reconstruct the missing journal.
 
-The `session-to-journal.py` script detects gaps (dates with session activity but no journal) and extracts conversations for summarization.
-
-### Usage
-
 ```bash
 # Find dates missing journal entries (last 2 days)
-python3 scripts/session-to-journal.py --find-gaps --recent 2
-
-# Find gaps in the last 7 days
-python3 scripts/session-to-journal.py --find-gaps --recent 7
+python3 <skill-dir>/scripts/session-to-journal.py --find-gaps --recent 2
 
 # Extract conversations for a specific date (raw format for AI summarization)
-python3 scripts/session-to-journal.py --date 2026-03-03 --raw
+python3 <skill-dir>/scripts/session-to-journal.py --date 2025-03-03 --raw
 
 # Extract as LLM summarization prompt
-python3 scripts/session-to-journal.py --date 2026-03-03 --prompt
-
-# Custom paths (for non-default installations)
-python3 scripts/session-to-journal.py --find-gaps \
-  --sessions-dir ~/.openclaw/agents/main/sessions \
-  --journal-dir ~/.openclaw/memory/journal
+python3 <skill-dir>/scripts/session-to-journal.py --date 2025-03-03 --prompt
 ```
 
-### Recommended Automation
-
-Integrate gap detection into your heartbeat and consolidation workflows to prevent lost memories:
-
-#### Heartbeat (HEARTBEAT.md)
+### Heartbeat Integration (HEARTBEAT.md)
 
 Add to your `HEARTBEAT.md` to check for gaps on every heartbeat cycle:
 
@@ -293,9 +299,9 @@ Add to your `HEARTBEAT.md` to check for gaps on every heartbeat cycle:
 - No gaps → skip silently
 ```
 
-#### Consolidation Cron
+### Consolidation Cron
 
-Update your `memory-consolidate` cron job to run gap detection before consolidation:
+Run gap detection (last 7 days) before consolidation to ensure no journal entries are missing:
 
 ```
 1. Run journal gap backfill first:
@@ -310,93 +316,12 @@ Update your `memory-consolidate` cron job to run gap detection before consolidat
 3. Commit and push when done.
 ```
 
-### How It Works
-
-1. Scans OpenClaw session `.jsonl` files for user messages on each date
-2. Scans the journal directory for existing entries
-3. Reports dates that have sessions but no journal (gaps)
-4. Can extract and format conversations for AI-driven summarization
-
-The script filters out heartbeat polls, system prompts, and pre-compaction flushes automatically.
-
----
-
-## Daily Merge (Cron Job)
-
-Each conversation session writes to its own file (`<DD>-s<N>.md`). At end of day, these need to be merged into a single daily file (`<DD>.md`) which is the canonical source for consolidation.
-
-The merge script performs a mechanical concatenation — AI refines the content during `/memory consolidate` or `/memory sleep`.
-
-### Setup
-
-```bash
-# Make the script executable
-chmod +x /path/to/memory/scripts/merge_daily.sh
-
-# Add to crontab (runs at 23:55 daily)
-crontab -e
-```
-
-```cron
-55 23 * * * /path/to/memory/scripts/merge_daily.sh ~/.openclaw/memory
-```
-
-### Manual Usage
-
-```bash
-# Merge today's sessions
-./scripts/merge_daily.sh ~/.openclaw/memory
-
-# Merge a specific date
-./scripts/merge_daily.sh ~/.openclaw/memory 2026-02-26
-```
-
-### Behavior
-
-- Finds all `<DD>-s*.md` session files for the target date
-- Collects and deduplicates Description lines from all sessions (preserving chronological order)
-- Merges Conversations sections with session-prefixed headers (`[s1-conv-1]`, `[s2-conv-1]`, ...)
-- Writes to `<DD>.md` — skips if already merged and no session file is newer
-- If any session file has been modified after the existing merged file (e.g. late-night session), re-merges automatically
-- Does NOT commit — you can commit manually or let `/memory commit` handle it
-
----
-
-## Templates
-
-All memory entries follow structured formats defined in [references/templates.md](references/templates.md):
-
-- **P1 Entry**: `## <Title>` with id, created, updated, tags metadata
-- **P2 Knowledge Entry**: Same as P1 plus `source` linking back to journal
-- **P2 Topic Init**: `knowledge.md` + `journal-refs.md` scaffold
-- **Journal Session Entry**: `# <YYYY-MM-DD> Session <N>` with Description (V-O-O) and Conversations
-- **Journal Merged Daily**: Aggregated from session files with `[sN-conv-N]` prefixed headers
-- **Monthly Summary**: Highlights (V-O-O), Topics Covered table, Consolidated tracking
-- **Index**: Memory map with P1/P2 tables, Journal Status, and `last-decay` tracking
-
-### Verb-Object-Outcome Format
-
-All descriptions use `[ACTION] target — detail → outcome`:
-
-| Action | Usage |
-|--------|-------|
-| `IMPLEMENT` | Built new functionality |
-| `FIX` | Resolved a bug |
-| `REFACTOR` | Restructured code/architecture |
-| `DECIDE` | Made a decision |
-| `DISCOVER` | Found a problem or pattern |
-| `LEARN` | Acquired new knowledge |
-| `CONFIGURE` | Adjusted settings/infra |
-| `INVESTIGATE` | Analyzed or debugged |
-| `REVIEW` | Code/architecture review |
-| `DISCUSS` | Recorded discussion points |
-
 ---
 
 ## Git Conventions
 
-- **Commits**: descriptive messages, e.g. `journal: add 2026-02-26 entry` or `p1: update coding preferences`
-- **Tags**: daily snapshots as `v<YYYY-MM-DD>`, e.g. `v2026-02-26`
+- **Commits**: descriptive messages, e.g. `journal: add 2025-02-26 entry` or `p1: update coding preferences`
+- **Tags**: daily snapshots as `v<YYYY-MM-DD>`, e.g. `v2025-02-26`
 - **Branches**: `main` only — linear history for simplicity
 
 ---
