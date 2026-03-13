@@ -40,12 +40,6 @@ cat > .gitignore << 'EOF'
 # Credentials should never be committed
 .git/credentials
 
-# Weight log (runtime artifact)
-.weight-log
-
-# Cron logs
-cron.log
-
 # OS files
 .DS_Store
 Thumbs.db
@@ -54,21 +48,22 @@ Thumbs.db
 *.swp
 *.swo
 *~
+
+# SQLite databases (OpenClaw runtime artifacts)
+*.sqlite
 EOF
 
 # --- Index — Memory map ---
-INIT_MONTH=$(date +%Y-%m)
-cat > index.md << EOF
+cat > index.md << 'EOF'
 # Memory Index
-<!-- last-decay: $INIT_MONTH -->
 
 ## P1 Files
-| File | Theme | Entries | Last Updated | Weight |
-|------|-------|---------|-------------|--------|
+| File | Theme | Entries | Last Updated |
+|------|-------|---------|-------------|
 
 ## P2 Topics
-| Topic | Description | Entries | Last Updated | Weight |
-|-------|-------------|---------|-------------|--------|
+| Topic | Description | Entries | Last Updated |
+|-------|-------------|---------|-------------|
 
 ## Journal Status
 | Month | Days Logged | Unconsolidated | Last Entry |
@@ -108,13 +103,11 @@ if [ -n "$REMOTE_URL" ]; then
     echo "Remote: $REMOTE_URL"
     echo ""
     echo "Next steps:"
-    echo "  1. Copy or symlink your AI assistant config into p0/"
+    echo "  1. Move core files (MEMORY.md, SOUL.md) into p0/ and symlink back"
     echo "  2. If using HTTPS with a private repo, configure credentials"
     echo "  3. Run 'git push -u origin main' when ready"
-    echo "  4. Start writing journal entries with /memory journal"
 else
     echo "Next steps:"
-    echo "  1. Copy or symlink your AI assistant config into p0/"
+    echo "  1. Move core files (MEMORY.md, SOUL.md) into p0/ and symlink back"
     echo "  2. Configure a remote: /memory config remote.url <git-url>"
-    echo "  3. Start writing journal entries with /memory journal"
 fi

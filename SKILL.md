@@ -2,13 +2,14 @@
 name: memory
 description: >
   Hierarchical memory management for OpenClaw. Manages a Git-backed memory repo
-  with four layers: P0 (core identity), P1 (long-term), P2 (associative topics), and Journal (daily logs).
+  with long-term layers: P0 (core identity), P1 (insights), P2 (topic clusters), and Journal (daily logs from cron).
+  The AI queries this on demand for historical context beyond OpenClaw's native short-term memory.
   Trigger on: /memory, memory repo, journal, 記憶, 日誌, consolidate, sleep, 整理記憶.
 ---
 
 # Memory
 
-A Git-backed, layered memory system for AI agents. Memories are stored as Markdown, version-controlled with Git, and organized by priority for efficient retrieval.
+A Git-backed, layered long-term memory system for AI agents. Builds on top of OpenClaw's native short-term memory. Journals are generated automatically by cron from session transcripts — the AI does not need to write them during conversations.
 
 OpenClaw skill — see [README.md](README.md) for architecture and installation.
 
@@ -22,24 +23,24 @@ Default path: `~/.openclaw/memory`. Users can specify a custom path during `/mem
 
 Throughout this document, `<memory-repo>` refers to whichever path the user chose.
 
-## Architecture Overview
+## Two-Layer Memory Model
 
-The memory repo uses four layers: **P0** (core identity, always loaded), **P1** (long-term insights, on-demand), **P2** (associative topic clusters, topic-triggered), and **Journal** (daily session logs, lazy load). An `index.md` at the repo root serves as the memory map with weights, loaded at every session start.
+- **Short-term (OpenClaw native)**: Session transcripts, daily memory, MEMORY.md — the AI reads these by default at session start.
+- **Long-term (this skill)**: Git-backed repo with journals (cron-generated), P1 (insights), P2 (topic clusters), and index.md (memory map). The AI queries these on demand when it needs historical context or topic-specific knowledge.
 
-For the full directory structure, layer design, and data flow, see [references/architecture.md](references/architecture.md) and [README.md](README.md).
+For the full directory structure and data flow, see [references/architecture.md](references/architecture.md) and [README.md](README.md).
 
 ## Command Invocation
 
 Commands are triggered by natural language or slash syntax. The user says "/memory sleep", "consolidate my memory", or any trigger keyword, and the skill activates. The slash is optional.
 
-## Always-on Behaviors
+## AI Behavior During Conversations
 
-The following behaviors run during **all conversations**, not just when `/memory` commands are used. They must be configured in your agent's `AGENTS.md`. See [README.md](README.md) for the required snippet.
+The AI's responsibilities are minimal:
 
-- **Session Startup**: Load `index.md` + recent daily memory (today + yesterday). For daily memory, use **journal-first, session-fallback**: if a journal entry exists, read it; if not, extract from OpenClaw session `.jsonl` via `session-to-journal.py` and write the missing journal entry.
-- **Immediate Write (Journal)**: When a conversation produces important decisions, conclusions, or new practices, **write to journal immediately** — do not wait for session end. Minor exchanges do not need entries.
-- **Immediate Write (MEMORY.md / P1 / P2)**: If a decision will affect future behavior (new rules, conventions, infrastructure changes), **also update MEMORY.md or the relevant P1/P2 file in the same moment**. Sleep/consolidate only handles leftovers and deduplication.
-- **Weight Tracking**: When loading a P1/P2 file during conversation, append a line to `<memory-repo>/.weight-log` to record the access (format: `YYYY-MM-DD <file-or-topic>`). Weight is tallied and applied to `index.md` during consolidation/sleep cycles. The `.weight-log` file is git-ignored and cleared after each consolidation.
+1. **Read on demand**: When the conversation needs historical context or topic knowledge, read `<memory-repo>/index.md` to find the relevant P1/P2 file or journal entry, then load it.
+2. **Write MEMORY.md**: When a decision affects future behavior (new rules, conventions, infrastructure changes), update MEMORY.md immediately.
+3. **Everything else is automatic**: Journal generation, consolidation, and indexing are handled by cron jobs. The AI does not need to write journal entries during conversations.
 
 ---
 
@@ -104,30 +105,18 @@ Edit an existing memory entry.
 
 ### `/memory journal [date]`
 
-View journal entries or manually catch up.
+View journal entries.
 
-- **No date arg**: show today's session files (current state)
-- **With date** (e.g. `/memory journal 2026-02-25`): view the specified day's merged journal or session files
+- **No date arg**: show today's or yesterday's journal
+- **With date** (e.g. `/memory journal 2025-02-25`): view the specified day's journal
 
-Note: daily writing is handled by the **Auto-journaling** behavior (see [README.md](README.md) for setup).
+Journal entries are generated daily by the `daily-journal` cron job from OpenClaw session transcripts. If a journal is missing, the AI can generate it manually:
 
-**Session file rules:**
+```bash
+python3 <skill-dir>/scripts/session-to-journal.py --date YYYY-MM-DD --raw
+```
 
-- **One session file per calendar day** by default: `<DD>-s1.md`
-- Only create a new session (`<DD>-s2.md`) if there is a clear break: agent restart, gateway restart, or >4 hours of inactivity
-- When writing to today's session file: if it already exists, **append**; if not, create it
-- Write immediately when important decisions or outcomes occur — do not wait for session end
-- Minor exchanges (clarifications, small corrections) do not need entries — use judgment
-
-**Manual catch-up:**
-
-If the user points out something was missed:
-
-1. Scan the current conversation for unrecorded events
-2. Draft the missing entries in Verb-Object-Outcome format
-3. Present to user for review, then append to current session file
-
-**File size rule**: each session file should stay within 500 lines. Sessions that are exceptionally long should keep only Description + key details, with overflow in a detail file (e.g. `26-s1-detail.md`).
+Then summarize the output into a journal entry and write it to `<memory-repo>/journal/YYYY/MM/<DD>.md`.
 
 ### `/memory commit [--tag]`
 
@@ -158,16 +147,6 @@ View or update memory repo configuration (stored in `<memory-repo>/.memory.yml`)
 - One arg: show value for that key
 - Two args: set key to value
 
-**Config keys:**
-
-| Key | Description | Example |
-|-----|-------------|---------|
-| `remote.url` | Git remote URL | `git@github.com:<user>/memory.git` |
-| `remote.auth` | Auth method | `ssh` or `https` |
-| `repo.path` | Memory repo path | `~/.openclaw/memory` |
-
-When `remote.url` changes, run `git -C <path> remote set-url origin <new-url>`.
-
 ### `/memory push`
 
 Push committed changes to remote.
@@ -185,79 +164,43 @@ Pull latest from remote.
 
 ### `/memory sleep`
 
-**The hippocampal consolidation session.** A dedicated command that triggers comprehensive memory reorganization — analogous to how the human brain consolidates memories during sleep.
+**Full consolidation session.** When invoked, the AI:
 
-When invoked, the AI enters a **consolidation-only mode**:
-
-1. **Create today's journal entry** (if not already done) as a session log for the consolidation work itself
-2. **Load `index.md`** to get the full memory landscape (P1 files, P2 topics, weights, journal status). Then **selectively load** based on index:
-   - Read unconsolidated journal entries (use Journal Status to identify months with unconsolidated entries, prefer merged daily files `<DD>.md` over session files)
-   - Only load specific P1/P2 files when needed during classification (not all at once)
-3. **Full-sweep analysis** — the AI reviews the accumulated journal entries holistically and performs:
-   - **Promote**: extract valuable knowledge from journals to P1/P2
-   - **Merge**: consolidate overlapping P1 entries or P2 entries into unified, refined versions
-   - **Connect**: identify new associations between existing P2 topics, or between P1 and P2
-   - **Create**: establish new P2 topic nodes when the AI identifies emerging clusters
-   - **Prune**: suggest entries that may be outdated or superseded (present to user, never auto-delete)
-   - **Update monthly summaries**: ensure each month's summary.md accurately reflects its content
-4. **Present a consolidation report** to the user:
-   - New P1 files/entries created (with reasoning)
-   - New P2 topics created (with reasoning)
-   - Existing entries merged or updated
-   - New connections identified
-   - Suggested pruning candidates
-5. User reviews and approves each category of change
-6. Apply approved changes, mark journal entries as consolidated
-7. Do NOT auto-commit — let user decide
+1. Read `index.md` to get the full memory landscape
+2. Read unconsolidated journal entries
+3. Perform a full sweep: **promote** (journal → P1/P2), **merge** (deduplicate), **connect** (cross-references), **prune** (suggest outdated entries for removal)
+4. Update monthly summaries and index.md
+5. Present a consolidation report to the user for review
+6. Do NOT auto-commit — let user decide
 
 See [references/consolidation.md](references/consolidation.md) for the detailed process.
 
 ### `/memory consolidate [--days <n>] [--month <YYYY-MM>]`
 
-**Lightweight consolidation** — a scoped version of `/memory sleep` that only processes a specific time range rather than a full sweep.
+**Lightweight scoped consolidation** — processes a specific time range rather than a full sweep. Only promotes journal entries to P1/P2. Does not merge, connect, or prune.
 
 1. Read unconsolidated journal entries within the specified scope
-2. For each entry, the AI autonomously determines if content should be promoted:
-   - Standalone long-term insight → P1 (AI chooses or creates the appropriate file)
-   - Knowledge that belongs to an associative topic cluster → P2 (AI chooses or creates the topic directory)
-   - Routine work with no lasting value → skip
-3. Update P2 `journal-refs.md` with references to source journal months
-4. Update monthly `summary.md` if it does not reflect consolidated content
-5. Mark journal entries as consolidated
-6. Stage all changes, do NOT commit — let user review first
-
-## Journal Gap Detection
-
-OpenClaw stores complete session transcripts as `.jsonl` files in `~/.openclaw/agents/main/sessions/`. If a journal entry is missed, the original conversation data still exists.
-
-Use `scripts/session-to-journal.py` to detect and fill gaps:
-
-```bash
-# Find gaps in the last N days
-python3 <skill-dir>/scripts/session-to-journal.py --find-gaps --recent 2
-
-# Extract raw conversation for a missing date
-python3 <skill-dir>/scripts/session-to-journal.py --date YYYY-MM-DD --raw
-```
-
-See [README.md](README.md) for recommended heartbeat and cron integration.
+2. Classify each entry: P1 (standalone insight), P2 (topic knowledge), or skip
+3. Write promoted entries, update index
+4. Mark journal entries as consolidated
+5. Do NOT auto-commit
 
 ---
 
-## Retrieval Priority
+## Retrieval
 
-When starting a conversation:
+When the AI needs historical context beyond OpenClaw's native short-term memory:
 
-| Priority | What | Load Behavior |
-|----------|------|--------------|
-| 1 | P0 | Always loaded (via symlinks) |
-| 2 | `index.md` | **Always loaded** — the memory map with weights |
-| 3 | Daily memory (today + yesterday) | **Always loaded** — journal-first: read `<DD>-s*.md` or `<DD>.md` if exists; session-fallback: if no journal, extract from OpenClaw session `.jsonl` via `session-to-journal.py` and write the missing journal |
-| 4 | P1 / P2 | **Load via index** — when topic is relevant, use index to find the right file, then load it. Log the access to `.weight-log`. When writing new knowledge, update the relevant P1/P2 file directly if the decision affects future behavior. |
-| 5 | Journal (past) | Lazy load: monthly `summary.md` first, then daily `description`, then full entry only if needed |
+| Priority | What | How |
+|----------|------|-----|
+| 1 | P0 (MEMORY.md, SOUL.md) | Always loaded by OpenClaw via symlinks |
+| 2 | `index.md` | Read when querying long-term memory — provides overview of all P1/P2/journal |
+| 3 | P1 / P2 | Load specific files based on index when topic matches conversation |
+| 4 | Journal | Load specific days based on index when historical context is needed |
+| 5 | Monthly summaries | Read `summary.md` for a month-level overview before diving into daily entries |
 
 ## Git Conventions
 
-- **Commits**: descriptive messages, e.g. `journal: add 2026-02-26 entry` or `p1: update coding preferences`
-- **Tags**: daily snapshots as `v<YYYY-MM-DD>`, e.g. `v2026-02-26`
+- **Commits**: descriptive messages, e.g. `journal: add 2025-02-26 entry` or `p1: update coding preferences`
+- **Tags**: daily snapshots as `v<YYYY-MM-DD>`, e.g. `v2025-02-26`
 - **Branches**: `main` only — linear history for simplicity
