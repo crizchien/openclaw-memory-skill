@@ -27,6 +27,8 @@ import argparse
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
+# "main" is the default OpenClaw agent name. If your agent uses a different name,
+# override with --sessions-dir or change this value.
 DEFAULT_SESSIONS_DIR = os.path.expanduser("~/.openclaw/agents/main/sessions")
 DEFAULT_JOURNAL_DIR = os.path.expanduser("~/.openclaw/memory/journal")
 

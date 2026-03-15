@@ -103,7 +103,7 @@ For full architecture details, see [references/architecture.md](references/archi
 ### Prerequisites
 
 - Git
-- Python 3 (for `session-to-journal.py`)
+- Python 3 (for `session-to-journal.py` — standard library only, no pip install needed)
 - OpenClaw installed and running
 
 ### Steps
@@ -226,6 +226,8 @@ This is the core automation. Every day, a cron job:
 
 ```bash
 # Create the cron job (runs daily at 00:00 UTC)
+# Note: The date command below uses GNU/Linux syntax.
+#   macOS (BSD) alternative: $(date -u -v-1d +%Y-%m-%d)
 openclaw cron add \
   --name daily-journal \
   --cron "0 0 * * *" --tz UTC --exact \
@@ -319,3 +321,9 @@ After setup, verify everything works:
 | [references/architecture.md](references/architecture.md) | Full architecture specification |
 | [references/templates.md](references/templates.md) | All entry templates and format rules |
 | [references/consolidation.md](references/consolidation.md) | Consolidation engine rules and step-by-step process |
+
+---
+
+## License
+
+[MIT](LICENSE)
